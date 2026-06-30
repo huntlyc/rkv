@@ -3,7 +3,7 @@ use anyhow::{Error, anyhow};
 use regex::*;
 use std::collections::HashMap;
 use std::io::{Write, stdin, stdout};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -68,8 +68,10 @@ fn get_input() -> Option<String> {
 }
 
 fn parse_cmd(input: &str) -> Result<Cmd, Error> {
-    let re =
-        Regex::new(r"(?<command>(set|get))\s(?<key>(.*?))(\s*?\=\s*(?<value>(.*?)))?$").unwrap();
+    //apparently regex is pretty heavy going, compile the regex once
+    let re = LazyLock::new(|| {
+        Regex::new(r"(?<command>(set|get))\s(?<key>(.*?))(\s*?\=\s*(?<value>(.*?)))?$").unwrap()
+    });
     let caps = re
         .captures(input)
         .ok_or_else(|| anyhow!("Invalid command"))?;
@@ -95,14 +97,15 @@ fn main() {
     // periodically clean out values who have elapsed their ttl
     thread::spawn(move || {
         loop {
-            let kv_inst = kv_ptr.lock();
-            match kv_inst {
-                Ok(mut kv_inst) => {
+            // if we scope thread lock access inside {},
+            // the lock doesn't hold while the sleep() below it happens
+            {
+                if let Ok(mut kv_inst) = kv_ptr.lock() {
                     kv_inst.data.retain(|_, v| v.ttl > Instant::now());
                 }
-                Err(e) => println!("{}", e),
             }
-            thread::sleep(Duration::from_millis(5000));
+
+            thread::sleep(Duration::from_millis(500));
         }
     });
 
